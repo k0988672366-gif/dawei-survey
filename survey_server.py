@@ -708,6 +708,7 @@ class SurveyHandler(BaseHTTPRequestHandler):
                     json.dump(cfg, f, ensure_ascii=False, indent=2)
 
                 self.sync_class_to_cloud("/api/update-class", payload)
+                self.send_json(200, {"status": "success", "message": "班級與問卷文案已成功儲存更新！"})
             except Exception as e:
                 self.send_json(400, {"status": "error", "message": str(e)})
             return
@@ -913,6 +914,24 @@ class SurveyHandler(BaseHTTPRequestHandler):
                 "added": added,
                 "count": count
             })
+            return
+
+        # 接收全量班級設定檔同步 API (/api/sync-classes-config) (需要管理員密碼保護！)
+        if parsed.path == "/api/sync-classes-config":
+            if not self.check_auth():
+                return
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(content_length).decode("utf-8")
+            try:
+                payload = json.loads(body)
+                if "classes" in payload:
+                    with open(config.CLASSES_JSON_PATH, "w", encoding="utf-8") as f:
+                        json.dump(payload, f, ensure_ascii=False, indent=2)
+                    self.send_json(200, {"status": "success", "message": "班級設定檔已成功覆蓋同步！"})
+                else:
+                    self.send_json(400, {"status": "error", "message": "無效的班級設定格式"})
+            except Exception as e:
+                self.send_json(500, {"status": "error", "message": f"同步異常: {str(e)}"})
             return
 
         # 觸發多代理協同分析 (/api/analyze?class_id=...) (需要管理員密碼保護！)

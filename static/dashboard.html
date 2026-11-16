@@ -1658,10 +1658,15 @@
         cloudAdminLink.href = `${window.location.origin}/admin`;
       }
 
-      // 3. 更新下拉選單選中狀態
+      // 3. 更新下拉選單選中狀態與網址參數
       const selector = document.getElementById('classSelector');
       if (selector && selector.value !== classId) {
         selector.value = classId;
+      }
+      if (window.history && window.history.replaceState) {
+        const currentUrl = new URL(window.location.href);
+        currentUrl.searchParams.set('class', classId);
+        window.history.replaceState(null, '', currentUrl.pathname + currentUrl.search);
       }
 
       // 4. 若需要自動跳轉，切換至「多代理數據診斷與圖表」分頁
@@ -1763,7 +1768,12 @@
         if (!res.ok) return;
         const json = await res.json();
         allClassesData = json.classes || {};
-        const activeId = selectedId || json.active_class_id || Object.keys(allClassesData)[0];
+        
+        // 優先順序: 手動指定 selectedId > 網址參數 ?class=... > 後端預設 active_class_id > 第一個班級
+        const urlParams = new URLSearchParams(window.location.search);
+        const urlClassId = urlParams.get('class') || urlParams.get('class_id');
+        const activeId = selectedId || (urlClassId && allClassesData[urlClassId] ? urlClassId : null) || json.active_class_id || Object.keys(allClassesData)[0];
+        
         const selector = document.getElementById('classSelector');
         if (selector && allClassesData) {
           selector.innerHTML = '';
