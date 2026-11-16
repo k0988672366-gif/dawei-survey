@@ -1082,7 +1082,7 @@ class SurveyHandler(BaseHTTPRequestHandler):
                 with open(config.CLASSES_JSON_PATH, "w", encoding="utf-8") as f:
                     json.dump(cfg, f, ensure_ascii=False, indent=2)
 
-                self.sync_class_to_cloud("/api/apply-syllabus-survey", payload)
+                self.sync_class_to_cloud("/api/apply-syllabus-survey", new_class_data)
 
                 # 更新全域狀態之課程與機構名稱
                 current_state.course_name = new_class_data.get("course_name", current_state.course_name)
