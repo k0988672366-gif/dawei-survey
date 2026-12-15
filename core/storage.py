@@ -4,6 +4,7 @@ import json
 import os
 import ssl
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -57,6 +58,14 @@ DEFAULT_CLASSES_CONFIG: Dict[str, Any] = {
 _schema_lock = threading.Lock()
 _schema_initialized = False
 _last_db_error: Optional[str] = None
+_pg_lock = threading.RLock()
+_pg_conn = None
+_cache_lock = threading.Lock()
+_classes_cache: Optional[Dict[str, Any]] = None
+_classes_cache_ts: float = 0.0
+_responses_cache: Optional[List[Dict[str, str]]] = None
+_responses_cache_ts: float = 0.0
+CACHE_TTL_SECONDS = 15.0
 
 
 def _load_env_var(name: str) -> str:
@@ -167,26 +176,70 @@ def _open_pg_connection():
     return mod.connect(url, connect_timeout=10)
 
 
+def _invalidate_classes_cache() -> None:
+    global _classes_cache, _classes_cache_ts
+    with _cache_lock:
+        _classes_cache = None
+        _classes_cache_ts = 0.0
+
+
+def _invalidate_responses_cache() -> None:
+    global _responses_cache, _responses_cache_ts
+    with _cache_lock:
+        _responses_cache = None
+        _responses_cache_ts = 0.0
+
+
+def _execute_pg(fn):
+    global _pg_conn, _last_db_error
+    with _pg_lock:
+        for attempt in range(2):
+            if _pg_conn is None:
+                _pg_conn = _open_pg_connection()
+            conn = _pg_conn
+            try:
+                cur = conn.cursor()
+                res = fn(cur)
+                conn.commit()
+                _last_db_error = None
+                return res
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                _pg_conn = None
+                if attempt == 1:
+                    raise
+
+
 @contextmanager
 def _pg_cursor():
-    global _last_db_error
-    conn = _open_pg_connection()
-    try:
-        cur = conn.cursor()
-        yield conn, cur
-        conn.commit()
-        _last_db_error = None
-    except Exception:
+    global _pg_conn, _last_db_error
+    with _pg_lock:
+        if _pg_conn is None:
+            _pg_conn = _open_pg_connection()
+        conn = _pg_conn
         try:
-            conn.rollback()
+            cur = conn.cursor()
+            yield conn, cur
+            conn.commit()
+            _last_db_error = None
         except Exception:
-            pass
-        raise
-    finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            try:
+                conn.close()
+            except Exception:
+                pass
+            _pg_conn = None
+            raise
 
 
 def _make_seed_dedup_key(row: Dict[str, Any], index: int) -> str:
@@ -324,15 +377,19 @@ def _run_schema_and_seed_locked() -> None:
 
 
 def load_classes_config() -> Dict[str, Any]:
-    global _last_db_error
+    global _last_db_error, _classes_cache, _classes_cache_ts
+    now = time.monotonic()
+    with _cache_lock:
+        if _classes_cache is not None and (now - _classes_cache_ts) < CACHE_TTL_SECONDS:
+            return json.loads(json.dumps(_classes_cache, ensure_ascii=False))
+
     if is_postgres_enabled():
         try:
             _ensure_schema_and_seed()
-            with _pg_cursor() as (_, cur):
-                cur.execute(
-                    "SELECT class_id, config_json, is_active FROM survey_classes ORDER BY sort_order ASC, class_id ASC"
-                )
-                rows = cur.fetchall()
+            rows = _execute_pg(lambda cur: (
+                cur.execute("SELECT class_id, config_json, is_active FROM survey_classes ORDER BY sort_order ASC, class_id ASC"),
+                cur.fetchall()
+            )[1])
             if rows:
                 classes: Dict[str, Any] = {}
                 active_id = None
@@ -342,7 +399,11 @@ def load_classes_config() -> Dict[str, Any]:
                         active_id = cid
                 if not active_id and classes:
                     active_id = next(iter(classes.keys()))
-                return {"active_class_id": active_id, "classes": classes}
+                result = {"active_class_id": active_id, "classes": classes}
+                with _cache_lock:
+                    _classes_cache = json.loads(json.dumps(result, ensure_ascii=False))
+                    _classes_cache_ts = time.monotonic()
+                return result
         except Exception as e:
             _last_db_error = str(e)
             print(f"[Storage Warning] PostgreSQL 讀取班級設定失敗，暫時退回本機檔案: {e}", flush=True)
@@ -351,12 +412,14 @@ def load_classes_config() -> Dict[str, Any]:
 
 def save_classes_config(cfg: Dict[str, Any]) -> None:
     global _last_db_error
+    _invalidate_classes_cache()
     if is_postgres_enabled():
         try:
             _ensure_schema_and_seed()
             classes = cfg.get("classes", {})
             active_id = cfg.get("active_class_id")
-            with _pg_cursor() as (_, cur):
+
+            def _do_save(cur):
                 cur.execute("SELECT class_id FROM survey_classes")
                 existing_ids = {r[0] for r in cur.fetchall()}
                 new_ids = set(classes.keys())
@@ -376,6 +439,8 @@ def save_classes_config(cfg: Dict[str, Any]) -> None:
                         """,
                         (cid, json.dumps(cdata, ensure_ascii=False), cid == active_id, idx)
                     )
+
+            _execute_pg(_do_save)
             if not os.getenv("RENDER"):
                 _save_local_classes_file(cfg)
             return
@@ -387,23 +452,33 @@ def save_classes_config(cfg: Dict[str, Any]) -> None:
 
 
 def load_responses(class_id: Optional[str] = None) -> List[Dict[str, str]]:
-    global _last_db_error
+    global _last_db_error, _responses_cache, _responses_cache_ts
+    now = time.monotonic()
+    with _cache_lock:
+        if _responses_cache is not None and (now - _responses_cache_ts) < CACHE_TTL_SECONDS:
+            return [
+                dict(r) for r in _responses_cache
+                if not class_id or not r.get("class_id") or r.get("class_id") == class_id
+            ]
+
     if is_postgres_enabled():
         try:
             _ensure_schema_and_seed()
             cols = ", ".join(RESPONSE_FIELDS)
-            with _pg_cursor() as (_, cur):
-                if class_id:
-                    cur.execute(
-                        f"SELECT {cols} FROM survey_responses WHERE class_id = %s OR class_id = '' ORDER BY id ASC",
-                        (class_id,)
-                    )
-                else:
-                    cur.execute(f"SELECT {cols} FROM survey_responses ORDER BY id ASC")
-                db_rows = cur.fetchall()
-            return [
+            db_rows = _execute_pg(lambda cur: (
+                cur.execute(f"SELECT {cols} FROM survey_responses ORDER BY id ASC"),
+                cur.fetchall()
+            )[1])
+            all_rows = [
                 {field: (val if val is not None else "") for field, val in zip(RESPONSE_FIELDS, row)}
                 for row in db_rows
+            ]
+            with _cache_lock:
+                _responses_cache = [dict(r) for r in all_rows]
+                _responses_cache_ts = time.monotonic()
+            return [
+                dict(r) for r in all_rows
+                if not class_id or not r.get("class_id") or r.get("class_id") == class_id
             ]
         except Exception as e:
             _last_db_error = str(e)
@@ -413,6 +488,7 @@ def load_responses(class_id: Optional[str] = None) -> List[Dict[str, str]]:
 
 def append_response(row_dict: Dict[str, Any]) -> None:
     global _last_db_error
+    _invalidate_responses_cache()
     if is_postgres_enabled():
         try:
             _ensure_schema_and_seed()
@@ -420,11 +496,10 @@ def append_response(row_dict: Dict[str, Any]) -> None:
             values = [str(row_dict.get(field) or "") for field in RESPONSE_FIELDS]
             cols = ", ".join(["dedup_key"] + RESPONSE_FIELDS)
             placeholders = ", ".join(["%s"] * (len(RESPONSE_FIELDS) + 1))
-            with _pg_cursor() as (_, cur):
-                cur.execute(
-                    f"INSERT INTO survey_responses ({cols}) VALUES ({placeholders})",
-                    [dedup_key] + values
-                )
+            _execute_pg(lambda cur: cur.execute(
+                f"INSERT INTO survey_responses ({cols}) VALUES ({placeholders})",
+                [dedup_key] + values
+            ))
             if not os.getenv("RENDER"):
                 _append_local_response_file(row_dict)
             return
@@ -446,12 +521,14 @@ def _append_local_response_file(row_dict: Dict[str, Any]) -> None:
 
 def replace_responses(rows: List[Dict[str, Any]]) -> None:
     global _last_db_error
+    _invalidate_responses_cache()
     if is_postgres_enabled():
         try:
             _ensure_schema_and_seed()
             cols = ", ".join(["dedup_key"] + RESPONSE_FIELDS)
             placeholders = ", ".join(["%s"] * (len(RESPONSE_FIELDS) + 1))
-            with _pg_cursor() as (_, cur):
+
+            def _do_replace(cur):
                 cur.execute("DELETE FROM survey_responses")
                 for idx, r in enumerate(rows):
                     dedup_key = _make_seed_dedup_key(r, idx)
@@ -460,6 +537,8 @@ def replace_responses(rows: List[Dict[str, Any]]) -> None:
                         f"INSERT INTO survey_responses ({cols}) VALUES ({placeholders})",
                         [dedup_key] + values
                     )
+
+            _execute_pg(_do_replace)
             if not os.getenv("RENDER"):
                 _save_local_responses_file(rows)
             return
@@ -472,6 +551,7 @@ def replace_responses(rows: List[Dict[str, Any]]) -> None:
 
 def delete_responses(items: List[Dict[str, Any]]) -> int:
     global _last_db_error
+    _invalidate_responses_cache()
     delete_targets = [
         {
             "timestamp": (itm.get("timestamp") or "").strip(),
@@ -486,8 +566,8 @@ def delete_responses(items: List[Dict[str, Any]]) -> int:
     if is_postgres_enabled():
         try:
             _ensure_schema_and_seed()
-            deleted_count = 0
-            with _pg_cursor() as (_, cur):
+
+            def _do_delete(cur):
                 cur.execute("SELECT id, timestamp, class_id, student_name FROM survey_responses ORDER BY id ASC")
                 rows = cur.fetchall()
                 ids_to_delete = []
@@ -511,7 +591,10 @@ def delete_responses(items: List[Dict[str, Any]]) -> int:
                 if ids_to_delete:
                     placeholders = ", ".join(["%s"] * len(ids_to_delete))
                     cur.execute(f"DELETE FROM survey_responses WHERE id IN ({placeholders})", ids_to_delete)
-                    deleted_count = len(ids_to_delete)
+                    return len(ids_to_delete)
+                return 0
+
+            deleted_count = _execute_pg(_do_delete)
             if deleted_count > 0 and not os.getenv("RENDER"):
                 _delete_local_responses_file(items)
             return deleted_count
@@ -570,14 +653,16 @@ def _delete_local_responses_file(items: List[Dict[str, Any]]) -> int:
 
 def delete_responses_for_class(class_id: str) -> int:
     global _last_db_error
+    _invalidate_responses_cache()
     if not class_id:
         return 0
     if is_postgres_enabled():
         try:
             _ensure_schema_and_seed()
-            with _pg_cursor() as (_, cur):
-                cur.execute("DELETE FROM survey_responses WHERE class_id = %s", (class_id,))
-                deleted = cur.rowcount or 0
+            deleted = _execute_pg(lambda cur: (
+                cur.execute("DELETE FROM survey_responses WHERE class_id = %s", (class_id,)),
+                cur.rowcount or 0
+            )[1])
             if not os.getenv("RENDER"):
                 _delete_local_responses_for_class_file(class_id)
             return deleted

@@ -1277,15 +1277,19 @@
     let allResponsesData = [];
     let currentClassId = 'class_1788504131';
     let allClassesData = {};
+    let activeClassLoadSeq = 0;
+    let activeFetchController = null;
 
     async function autoSyncAndRefresh() {
       // 自動更新當前選中班級之統計、名冊與圖表 (免手動重整，實時動態跳轉)
-      if (currentClassId) {
-        await Promise.all([
-          loadStats(currentClassId),
-          loadResponsesData(currentClassId)
-        ]);
-      }
+      if (!currentClassId) return;
+      const targetClassId = currentClassId;
+      const seq = activeClassLoadSeq;
+      const signal = activeFetchController ? activeFetchController.signal : undefined;
+      await Promise.all([
+        loadStats(targetClassId, { seq, signal }),
+        loadResponsesData(targetClassId, { seq, signal })
+      ]);
     }
 
     async function loadStorageStatus() {
@@ -1321,8 +1325,6 @@
       initCharts();
       await Promise.all([loadClassesDropdown(), loadStorageStatus()]);
       initEvents();
-      // 初次啟動立即執行一次同步
-      await autoSyncAndRefresh();
       // 每 10 秒在背景自動輪詢同步 (學員填完自動更新跳出，免手動點擊)
       setInterval(autoSyncAndRefresh, 10000);
     });
@@ -1698,11 +1700,25 @@
       // 5. 重新渲染已發布問卷清單中的「現正選中」標記
       renderPublishedClassesList(allClassesData, classId);
 
-      // 6. 載入該班的專屬統計數據、名冊與編輯器
+      // 立即中斷前一個班級尚未完成的請求，避免舊資料晚到覆蓋畫面
+      const seq = ++activeClassLoadSeq;
+      if (activeFetchController) {
+        activeFetchController.abort();
+      }
+      activeFetchController = new AbortController();
+      const signal = activeFetchController.signal;
+
+      // 立即清空舊班級數字為載入狀態，提供即時切換回饋
+      document.getElementById('kpiCount').textContent = '...';
+      document.getElementById('kpiNps').textContent = '...';
+      document.getElementById('kpiInst').textContent = '...';
+      document.getElementById('kpiRewards').textContent = '...';
+
+      // 先載入本機編輯器設定，再並行拉取該班專屬統計與名冊
+      loadClassConfigToEditor(classId);
       await Promise.all([
-        loadStats(classId),
-        loadResponsesData(classId),
-        loadClassConfigToEditor(classId)
+        loadStats(classId, { seq, signal }),
+        loadResponsesData(classId, { seq, signal })
       ]);
     }
 
@@ -1813,26 +1829,31 @@
       }
     }
 
-    async function loadStats(classId) {
+    async function loadStats(classId, opts = {}) {
       try {
         const url = classId ? `/api/stats?class_id=${classId}` : '/api/stats';
-        const res = await fetch(url);
+        const res = await fetch(url, opts.signal ? { signal: opts.signal } : {});
         const stats = await res.json();
+        if (classId && classId !== currentClassId) return;
+        if (opts.seq !== undefined && opts.seq !== activeClassLoadSeq) return;
         if (stats) {
           document.getElementById('kpiCount').textContent = stats.total_count || 0;
           document.getElementById('kpiNps').textContent = (stats.nps >= 0 ? '+' : '') + (stats.nps || 0);
           document.getElementById('kpiInst').textContent = (stats.avg_instructor || 0) + ' ★';
         }
       } catch (e) {
+        if (e && e.name === 'AbortError') return;
         console.error('Failed to load stats:', e);
       }
     }
 
-    async function loadResponsesData(classId) {
+    async function loadResponsesData(classId, opts = {}) {
       try {
         const url = classId ? `/api/responses?class_id=${classId}` : '/api/responses';
-        const res = await fetch(url);
+        const res = await fetch(url, opts.signal ? { signal: opts.signal } : {});
         const json = await res.json();
+        if (classId && classId !== currentClassId) return;
+        if (opts.seq !== undefined && opts.seq !== activeClassLoadSeq) return;
         allResponsesData = json.data || [];
         renderRedemptionTable(allResponsesData);
         renderResponsesListTable(allResponsesData);
@@ -1848,6 +1869,7 @@
         renderQuoteWall(allResponsesData);
         renderActionMatrix(allResponsesData, allClassesData[classId] || {});
       } catch (e) {
+        if (e && e.name === 'AbortError') return;
         console.error('Failed to load responses:', e);
       }
     }

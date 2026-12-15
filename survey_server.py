@@ -10,7 +10,7 @@ from datetime import datetime, timezone, timedelta
 
 # 台灣時區 (Asia/Taipei UTC+8)
 TAIPEI_TZ = timezone(timedelta(hours=8))
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 import pandas as pd
@@ -1173,7 +1173,7 @@ class SurveyHandler(BaseHTTPRequestHandler):
 
 def run_server(port=config.SURVEY_SERVER_PORT):
     server_address = ("", port)
-    httpd = HTTPServer(server_address, SurveyHandler)
+    httpd = ThreadingHTTPServer(server_address, SurveyHandler)
     print(f"============================================================", flush=True)
     print(f"🎨 結業問卷多代理 AI 分析師 ✕ 單元課兌換系統伺服器已啟動！", flush=True)
     print(f"📱 學員填答端點 (LINE 分享連結): http://localhost:{port}/", flush=True)
