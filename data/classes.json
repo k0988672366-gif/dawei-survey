@@ -1,5 +1,5 @@
 {
-  "active_class_id": "class_1791862849",
+  "active_class_id": "ai_game_design_2026",
   "classes": {
     "class_1791862849": {
       "class_id": "class_1791862849",
@@ -66,6 +66,133 @@
         "💻【V皮角色繪製｜線上直播班】11/09 每週一/三/五  18:30 ~ 21:30",
         "💻【數位漫畫班｜線上直播班】11/21 每週六 14:00 ~ 17:00/18:00 ~ 21:00",
         "💻【遊戲角色美術班｜線上直播班】12/15 每週二/四 18:30 ~ 21:30"
+      ],
+      "enable_followup": true
+    },
+    "blender_3d_design_2026": {
+      "class_id": "blender_3d_design_2026",
+      "course_name": "3D 視覺創作設計 Blender｜線上直播",
+      "course_subtitle": "結業學習成果驗收 ＆ 教學滿意度回饋",
+      "badge_text": "📝 結業學習成果回饋",
+      "teacher_name": "賀聖倫",
+      "organizer": "赫綵設計學院",
+      "platform_name": "OKBOM直播平台",
+      "gift_banner_title": "完課專屬好禮：任選一門線上單元課！",
+      "gift_banner_desc": "感謝您的認真參與，填寫完畢即可於文末免費勾選一門量身打造的進階單元課，將由專員聯繫為您開通！",
+      "pill_1": "⏱ 只需 1 分鐘",
+      "pill_2": "📋 課綱痛點健檢",
+      "pill_3": "🛡 資料僅供教學",
+      "syllabus_topics": [
+        "單元 1：Blender 基礎操作、視角與物件控制",
+        "單元 2~4：基礎建模、拓樸概念與自然地形雕塑",
+        "單元 5~6：UV 展開、貼圖座標與材質節點設定",
+        "單元 7~10：Geometry Nodes 程序化模型與風格化場景配置",
+        "單元 11：燈光打光、環境鏡頭與算圖輸出設定",
+        "單元 12~14：角色模型雕塑、身體比例與服裝配件細化",
+        "單元 15~17：Rigify 骨架綁定與角色走路/招手動畫製作",
+        "單元 18~19：角色專用材質設定、燈光配置與最終成果輸出"
+      ],
+      "struggle_options": [
+        "Geometry Nodes 程序化節點的邏輯與參數連接較不易掌握",
+        "角色雕塑（頭部、四肢、服裝褶皺）的比例與細節抓取較具挑戰",
+        "UV 貼圖展開與接縫標記的操作過程容易產生變形",
+        "進度與難度剛剛好，整體學習體驗非常順暢！"
+      ],
+      "reward_courses": [
+        "單元課 A：【節點進階】Blender Geometry Nodes 幾何節點動態特效實戰 (市價 $1,500)",
+        "單元課 B：【角色特訓】次世代遊戲角色高低模拓樸與高效雕塑技巧 (市價 $1,800)",
+        "單元課 C：【材質渲染】Eevee 與 Cycles 渲染器燈光質感營造密技 (市價 $1,200)",
+        "單元課 D：【動畫精進】Blender 角色動態表現與十二項動畫原則應用 (市價 $1,600)"
+      ],
+      "enable_gift": false,
+      "reward_course_items": [
+        {
+          "name": "單元課 A：【節點進階】Blender Geometry Nodes 幾何節點動態特效實戰 (市價 $1,500)",
+          "enabled": true
+        },
+        {
+          "name": "單元課 B：【角色特訓】次世代遊戲角色高低模拓樸與高效雕塑技巧 (市價 $1,800)",
+          "enabled": true
+        },
+        {
+          "name": "單元課 C：【材質渲染】Eevee 與 Cycles 渲染器燈光質感營造密技 (市價 $1,200)",
+          "enabled": true
+        },
+        {
+          "name": "單元課 D：【動畫精進】Blender 角色動態表現與十二項動畫原則應用 (市價 $1,600)",
+          "enabled": true
+        }
+      ],
+      "enable_contact": false,
+      "enable_followup_topics": true,
+      "enable_followup_schedules": true,
+      "followup_topics": [
+        "進階 A：商業場景氛圍光影 ✕ 概念美術完稿實戰班",
+        "進階 B：日系動畫 Layout 分鏡 ✕ 鏡頭空間透視大師班",
+        "進階 C：數位繪畫商業接案與作品集專案指導班"
+      ],
+      "followup_schedules": [
+        "💻【Vtuber創作全攻略｜線上直播】1/26 每週二/四 晚間 18:30 - 21:30",
+        "💻【AI遊戲設計班｜線上直播】2/22 每週一/三/五 晚間 18:30 - 21:30"
+      ],
+      "enable_followup": true
+    },
+    "ai_game_design_2026": {
+      "class_id": "ai_game_design_2026",
+      "course_name": "AI遊戲設計班｜線上直播",
+      "course_subtitle": "結業學習成果驗收 ＆ 教學滿意度回饋",
+      "badge_text": "📝 結業學習成果回饋",
+      "teacher_name": "葉繁晟",
+      "organizer": "赫綵設計學院",
+      "platform_name": "OKBOM直播平台",
+      "gift_banner_title": "完課專屬好禮：任選一門進階線上單元課！",
+      "gift_banner_desc": "感謝您的熱情參與！請填寫以下學習成效與回饋，即可於文末免費勾選一門量身打造的加碼單元課，讓您的 AI 遊戲開發實力再升級！",
+      "pill_1": "⏱ 只需 2 分鐘",
+      "pill_2": "📋 課綱痛點健檢",
+      "pill_3": "🛡 資料僅供教學品質優化",
+      "syllabus_topics": [
+        "單元 1~2：Google 小恐龍專案與 Unity 介面 / AI 對話初體驗",
+        "單元 3~7：俯視角射擊、自動射擊、怪物追擊、生命值與計分系統",
+        "單元 8~12：三選一卡牌骨架、自製卡牌、配音收尾與 itch.io 遊戲發布",
+        "單元 13~24：Photon 多網路連線、動作同步、變身躲貓貓與多人結業發表"
+      ],
+      "struggle_options": [
+        "Claude Code 與 Unity 的指令對話與介面操作卡關",
+        "卡牌系統設計、狀態機邏輯或腳本除錯較為吃力",
+        "Photon 多人連線設定、動作同步與 StateAuthority 觀念複雜",
+        "進度與節奏安排得宜，AI 輔助開發的體驗非常流暢！"
+      ],
+      "reward_courses": [
+        "單元課 A：【AI 遊戲開發】Claude Code 進階指令與多檔協作實戰 (市價 $1,500)",
+        "單元課 B：【Unity 效能特訓】物件池（Object Pooling）深度優化與卡頓排除 (市價 $1,200)",
+        "單元課 C：【多人連線進階】Photon Fusion 2 狀態同步與權限架構拆解 (市價 $1,800)",
+        "單元課 D：【獨立遊戲行銷】itch.io 頁面視覺包裝與社群宣傳實戰 (市價 $1,200)"
+      ],
+      "enable_gift": false,
+      "reward_course_items": [
+        {
+          "name": "單元課 A：【AI 遊戲開發】Claude Code 進階指令與多檔協作實戰 (市價 $1,500)",
+          "enabled": true
+        },
+        {
+          "name": "單元課 B：【Unity 效能特訓】物件池（Object Pooling）深度優化與卡頓排除 (市價 $1,200)",
+          "enabled": true
+        },
+        {
+          "name": "單元課 C：【多人連線進階】Photon Fusion 2 狀態同步與權限架構拆解 (市價 $1,800)",
+          "enabled": true
+        },
+        {
+          "name": "單元課 D：【獨立遊戲行銷】itch.io 頁面視覺包裝與社群宣傳實戰 (市價 $1,200)",
+          "enabled": true
+        }
+      ],
+      "enable_contact": false,
+      "enable_followup_topics": true,
+      "enable_followup_schedules": false,
+      "followup_topics": [],
+      "followup_schedules": [
+        "💻【線上直播班】12/01 起 每週三晚間 19:30 - 21:30"
       ],
       "enable_followup": true
     }

@@ -16,6 +16,7 @@ from urllib.parse import urlparse, parse_qs, unquote
 import pandas as pd
 
 import config
+from core import storage
 from core.state import SurveyAnalysisState
 from core.orchestrator import SurveyOrchestrator
 from core.agents.syllabus_agent import SyllabusSurveyAgent
@@ -29,12 +30,19 @@ current_state = SurveyAnalysisState(
 orchestrator = SurveyOrchestrator()
 syllabus_agent = SyllabusSurveyAgent()
 
-if config.RESPONSES_CSV_PATH.exists():
-    try:
-        current_state.df = pd.read_csv(config.RESPONSES_CSV_PATH)
+
+def _refresh_current_state_df(rows=None):
+    all_rows = rows if rows is not None else storage.load_responses()
+    current_state.df = pd.DataFrame(all_rows) if all_rows else pd.DataFrame()
+
+
+try:
+    _init_rows = storage.load_responses()
+    if _init_rows:
+        _refresh_current_state_df(_init_rows)
         current_state = orchestrator.run_pipeline(current_state)
-    except Exception as e:
-        print(f"[Init Warning] 初次載入資料異常: {e}", flush=True)
+except Exception as e:
+    print(f"[Init Warning] 初次載入資料異常: {e}", flush=True)
 
 class SurveyHandler(BaseHTTPRequestHandler):
     def check_auth(self) -> bool:
@@ -83,15 +91,14 @@ class SurveyHandler(BaseHTTPRequestHandler):
             self.serve_file(dashboard_path, "text/html; charset=utf-8")
             return
 
-        # 2.1 排課落點示範系統 (公開)
-        if path in ("/schedule", "/schedule-demo", "/slot-demo"):
-            demo_path = config.STATIC_DIR / "schedule_slot_demonstration.html"
-            self.serve_file(demo_path, "text/html; charset=utf-8")
-            return
-
-        # 2.2 輕量保活探針 API (/api/health, /api/ping)
+        # 2.1 輕量保活探針 API (/api/health, /api/ping)
         if path in ("/api/health", "/api/ping", "/ping"):
-            self.send_json(200, {"status": "ok", "service": "dawei-survey", "keep_alive": True})
+            self.send_json(200, {
+                "status": "ok",
+                "service": "dawei-survey",
+                "keep_alive": True,
+                "storage": storage.get_storage_status()
+            })
             return
 
         # 3. 班級設定 API (/api/class-info?class_id=...) (公開)
@@ -461,26 +468,6 @@ class SurveyHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         global current_state
 
-        # 接收瀏覽器本地排課落點設定並自動更新至 preset_slots.json
-        if parsed.path == "/api/sync-slots-to-cloud":
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = self.rfile.read(content_length).decode("utf-8")
-            try:
-                payload = json.loads(body)
-                with open("scratch/synced_user_slots.json", "w", encoding="utf-8") as f_sync:
-                    json.dump(payload, f_sync, ensure_ascii=False, indent=2)
-                with open("static/preset_slots.json", "r", encoding="utf-8") as f_p:
-                    preset = json.load(f_p)
-                for cat in ["anime", "design", "interior"]:
-                    if cat in payload:
-                        preset[cat] = payload[cat]
-                with open("static/preset_slots.json", "w", encoding="utf-8") as f_p:
-                    json.dump(preset, f_p, ensure_ascii=False, indent=2)
-                self.send_json(200, {"status": "success", "message": "Synced slots successfully"})
-            except Exception as e:
-                self.send_json(500, {"status": "error", "message": str(e)})
-            return
-
         # 接收雲端資料並快取至本機 (/api/sync-responses)
         if parsed.path == "/api/sync-responses":
             content_length = int(self.headers.get("Content-Length", 0))
@@ -488,21 +475,8 @@ class SurveyHandler(BaseHTTPRequestHandler):
             try:
                 payload = json.loads(body)
                 rows = payload.get("data", [])
-                fieldnames = [
-                    "timestamp", "class_id", "student_name", "phone", "line_id", "email",
-                    "prior_experience", "key_progress", "struggle_point", "instructor_rating",
-                    "instructor_comment", "course_rating", "ta_rating", "ta_comment",
-                    "platform_experience", "nps_score", "selected_reward_course", "wants_reward",
-                    "followup_interest_topic", "followup_schedules_selected", "feedback_text"
-                ]
-                with open(config.RESPONSES_CSV_PATH, "w", newline="", encoding="utf-8-sig") as f:
-                    writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
-                    writer.writeheader()
-                    for r in rows:
-                        writer.writerow(r)
-
-                if config.RESPONSES_CSV_PATH.exists():
-                    current_state.df = pd.read_csv(config.RESPONSES_CSV_PATH)
+                storage.replace_responses(rows)
+                _refresh_current_state_df(rows)
 
                 self.send_json(200, {"status": "success", "count": len(rows)})
             except Exception as e:
@@ -548,10 +522,10 @@ class SurveyHandler(BaseHTTPRequestHandler):
                 elif fb_text not in data.get("instructor_comment", ""):
                     data["instructor_comment"] = f"{data['instructor_comment']} ｜ 我想要說：{fb_text}"
 
-            self.append_to_csv(data)
+            storage.append_response(data)
 
             try:
-                current_state.df = pd.read_csv(config.RESPONSES_CSV_PATH)
+                _refresh_current_state_df()
             except:
                 pass
 
@@ -609,8 +583,7 @@ class SurveyHandler(BaseHTTPRequestHandler):
                 classes[cid]["enable_gift"] = bool(new_val)
                 cfg["classes"] = classes
 
-                with open(config.CLASSES_JSON_PATH, "w", encoding="utf-8") as f:
-                    json.dump(cfg, f, ensure_ascii=False, indent=2)
+                config.save_classes_config(cfg)
 
                 self.sync_class_to_cloud("/api/toggle-gift", payload)
 
@@ -648,8 +621,7 @@ class SurveyHandler(BaseHTTPRequestHandler):
                 classes[cid]["enable_contact"] = bool(new_val)
                 cfg["classes"] = classes
 
-                with open(config.CLASSES_JSON_PATH, "w", encoding="utf-8") as f:
-                    json.dump(cfg, f, ensure_ascii=False, indent=2)
+                config.save_classes_config(cfg)
 
                 self.sync_class_to_cloud("/api/toggle-contact", payload)
 
@@ -704,8 +676,7 @@ class SurveyHandler(BaseHTTPRequestHandler):
                 cfg["classes"][cid] = existing
                 cfg["active_class_id"] = cid
 
-                with open(config.CLASSES_JSON_PATH, "w", encoding="utf-8") as f:
-                    json.dump(cfg, f, ensure_ascii=False, indent=2)
+                config.save_classes_config(cfg)
 
                 self.sync_class_to_cloud("/api/update-class", payload)
                 self.send_json(200, {"status": "success", "message": "班級與問卷文案已成功儲存更新！"})
@@ -745,28 +716,16 @@ class SurveyHandler(BaseHTTPRequestHandler):
                 if cfg.get("active_class_id") == cid:
                     cfg["active_class_id"] = list(classes.keys())[0]
 
-                with open(config.CLASSES_JSON_PATH, "w", encoding="utf-8") as f:
-                    json.dump(cfg, f, ensure_ascii=False, indent=2)
+                config.save_classes_config(cfg)
 
                 self.sync_class_to_cloud("/api/delete-class", payload)
 
-                # 同步清理 responses CSV 中的此班級填答資料 (維持資料乾淨)
-                if config.RESPONSES_CSV_PATH.exists():
-                    try:
-                        all_rows = []
-                        with open(config.RESPONSES_CSV_PATH, mode="r", encoding="utf-8-sig") as f:
-                            reader = csv.DictReader(f)
-                            fieldnames = reader.fieldnames
-                            for row in reader:
-                                if row.get("class_id") != cid:
-                                    all_rows.append(row)
-                        if fieldnames:
-                            with open(config.RESPONSES_CSV_PATH, mode="w", encoding="utf-8-sig", newline="") as f:
-                                writer = csv.DictWriter(f, fieldnames=fieldnames)
-                                writer.writeheader()
-                                writer.writerows(all_rows)
-                    except Exception as err:
-                        print(f"[DeleteClass Warning] 清除舊資料失敗: {err}")
+                # 同步清理 responses 中的此班級填答資料 (維持資料乾淨)
+                try:
+                    storage.delete_responses_for_class(cid)
+                    _refresh_current_state_df()
+                except Exception as err:
+                    print(f"[DeleteClass Warning] 清除舊資料失敗: {err}")
 
                 self.send_json(200, {
                     "status": "success",
@@ -803,67 +762,16 @@ class SurveyHandler(BaseHTTPRequestHandler):
                     self.send_json(400, {"status": "error", "message": "未提供欲刪除的回覆識別資訊"})
                     return
 
-                if not config.RESPONSES_CSV_PATH.exists():
-                    self.send_json(404, {"status": "error", "message": "問卷資料庫不存在"})
-                    return
+                deleted_count = storage.delete_responses(items)
 
-                # 建立待刪除項目清單 (支援多筆匹配)
-                delete_targets = []
-                for itm in items:
-                    delete_targets.append({
-                        "timestamp": itm.get("timestamp") or "",
-                        "class_id": itm.get("class_id") or "",
-                        "student_name": itm.get("student_name") or ""
-                    })
-
-                all_rows = []
-                deleted_count = 0
-                fieldnames = None
-                with open(config.RESPONSES_CSV_PATH, mode="r", encoding="utf-8-sig") as f:
-                    reader = csv.DictReader(f)
-                    fieldnames = reader.fieldnames
-                    for row in reader:
-                        r_ts = row.get("timestamp") or ""
-                        r_cid = row.get("class_id") or ""
-                        r_name = row.get("student_name") or ""
-
-                        # 檢查此列是否命中任何一個待刪除項目
-                        matched_idx = -1
-                        for idx, target in enumerate(delete_targets):
-                            t_ts = target["timestamp"]
-                            t_cid = target["class_id"]
-                            t_name = target["student_name"]
-                            match = True
-                            if t_ts and r_ts != t_ts:
-                                match = False
-                            if t_cid and r_cid != t_cid:
-                                match = False
-                            if t_name and r_name != t_name:
-                                match = False
-                            if match:
-                                matched_idx = idx
-                                break
-
-                        if matched_idx >= 0:
-                            deleted_count += 1
-                            # 移除已消耗的目標以防重複匹配
-                            delete_targets.pop(matched_idx)
-                            continue  # 移除此筆記錄
-                        all_rows.append(row)
-
-                if deleted_count > 0 and fieldnames:
-                    with open(config.RESPONSES_CSV_PATH, mode="w", encoding="utf-8-sig", newline="") as f:
-                        writer = csv.DictWriter(f, fieldnames=fieldnames)
-                        writer.writeheader()
-                        writer.writerows(all_rows)
-
+                if deleted_count > 0:
                     try:
-                        current_state.df = pd.read_csv(config.RESPONSES_CSV_PATH)
+                        _refresh_current_state_df()
                     except:
-                        current_state.df = pd.DataFrame(all_rows)
+                        pass
 
-                    # 若在本機端刪除，同步轉發通知雲端 Render 刪除該筆/批資料
-                    if not os.getenv("RENDER"):
+                    # 若在本機端刪除且未使用共用雲端資料庫，同步轉發通知雲端 Render 刪除該筆/批資料
+                    if not os.getenv("RENDER") and not storage.is_postgres_enabled():
                         try:
                             cloud_url = os.getenv("CLOUD_URL", "https://dawei-survey.onrender.com").rstrip("/")
                             ctx = ssl._create_unverified_context()
@@ -925,8 +833,7 @@ class SurveyHandler(BaseHTTPRequestHandler):
             try:
                 payload = json.loads(body)
                 if "classes" in payload:
-                    with open(config.CLASSES_JSON_PATH, "w", encoding="utf-8") as f:
-                        json.dump(payload, f, ensure_ascii=False, indent=2)
+                    config.save_classes_config(payload)
                     self.send_json(200, {"status": "success", "message": "班級設定檔已成功覆蓋同步！"})
                 else:
                     self.send_json(400, {"status": "error", "message": "無效的班級設定格式"})
@@ -1079,8 +986,7 @@ class SurveyHandler(BaseHTTPRequestHandler):
                 cfg["classes"][cid] = new_class_data
                 cfg["active_class_id"] = cid
 
-                with open(config.CLASSES_JSON_PATH, "w", encoding="utf-8") as f:
-                    json.dump(cfg, f, ensure_ascii=False, indent=2)
+                config.save_classes_config(cfg)
 
                 self.sync_class_to_cloud("/api/apply-syllabus-survey", new_class_data)
 
@@ -1125,27 +1031,13 @@ class SurveyHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def append_to_csv(self, row_dict: dict):
-        file_path = config.RESPONSES_CSV_PATH
-        fieldnames = [
-            "timestamp", "class_id", "student_name", "phone", "line_id", "email",
-            "prior_experience", "key_progress", "struggle_point", "instructor_rating", 
-            "instructor_comment", "course_rating", "ta_rating", "ta_comment", 
-            "platform_experience", "nps_score", "selected_reward_course", "wants_reward",
-            "followup_interest_topic", "followup_schedules_selected", "feedback_text"
-        ]
-        file_exists = file_path.exists()
-        
-        with open(file_path, mode="a", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
-            if not file_exists or file_path.stat().st_size == 0:
-                writer.writeheader()
-            writer.writerow(row_dict)
+        storage.append_response(row_dict)
 
     _last_cloud_classes_pull = 0
 
     def pull_cloud_classes(self, force=False) -> bool:
         """從 Render 雲端自動拉取最新班級與問卷設定 (classes.json) 並合併至本機"""
-        if os.getenv("RENDER") == "true":
+        if os.getenv("RENDER") == "true" or storage.is_postgres_enabled():
             return False
         now = datetime.now().timestamp()
         if not force and (now - SurveyHandler._last_cloud_classes_pull < 5):
@@ -1158,8 +1050,15 @@ class SurveyHandler(BaseHTTPRequestHandler):
             with urllib.request.urlopen(req, context=ctx, timeout=6) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 if data and "classes" in data and data["classes"]:
-                    with open(config.CLASSES_JSON_PATH, "w", encoding="utf-8") as f:
-                        json.dump(data, f, ensure_ascii=False, indent=2)
+                    local_cfg = config.load_classes_config()
+                    merged_classes = dict(local_cfg.get("classes", {}))
+                    for cid, cdata in data["classes"].items():
+                        merged_classes[cid] = cdata
+                    merged_cfg = {
+                        "active_class_id": data.get("active_class_id") or local_cfg.get("active_class_id"),
+                        "classes": merged_classes
+                    }
+                    config.save_classes_config(merged_cfg)
                     return True
         except Exception as e:
             print(f"[CloudSync Warning] 同步雲端班級設定失敗: {e}", flush=True)
@@ -1167,7 +1066,7 @@ class SurveyHandler(BaseHTTPRequestHandler):
 
     def sync_class_to_cloud(self, endpoint: str, payload: dict):
         """若在本機修改班級設定，即時同步至雲端 Render"""
-        if not os.getenv("RENDER"):
+        if not os.getenv("RENDER") and not storage.is_postgres_enabled():
             try:
                 cloud_url = os.getenv("CLOUD_URL", "https://dawei-survey.onrender.com").rstrip("/")
                 ctx = ssl._create_unverified_context()
@@ -1186,7 +1085,7 @@ class SurveyHandler(BaseHTTPRequestHandler):
 
     def pull_cloud_responses(self, force=False) -> int:
         """從 Render 雲端自動拉取最新填答回覆並合併至本機資料庫 (持久化備份)"""
-        if os.getenv("RENDER") == "true":
+        if os.getenv("RENDER") == "true" or storage.is_postgres_enabled():
             return 0
 
         now = datetime.now().timestamp()
@@ -1208,19 +1107,7 @@ class SurveyHandler(BaseHTTPRequestHandler):
                 if not cloud_rows:
                     return 0
 
-                fieldnames = [
-                    "timestamp", "class_id", "student_name", "phone", "line_id", "email",
-                    "prior_experience", "key_progress", "struggle_point", "instructor_rating",
-                    "instructor_comment", "course_rating", "ta_rating", "ta_comment",
-                    "platform_experience", "nps_score", "selected_reward_course", "wants_reward",
-                    "followup_interest_topic", "followup_schedules_selected", "feedback_text"
-                ]
-
-                local_rows = []
-                if config.RESPONSES_CSV_PATH.exists():
-                    with open(config.RESPONSES_CSV_PATH, "r", encoding="utf-8-sig") as f:
-                        reader = csv.DictReader(f)
-                        local_rows = list(reader)
+                local_rows = storage.load_responses()
 
                 def make_key(r):
                     return (
@@ -1240,15 +1127,8 @@ class SurveyHandler(BaseHTTPRequestHandler):
                         added_count += 1
 
                 if added_count > 0 or not config.RESPONSES_CSV_PATH.exists():
-                    with open(config.RESPONSES_CSV_PATH, "w", newline="", encoding="utf-8-sig") as f:
-                        writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
-                        writer.writeheader()
-                        writer.writerows(local_rows)
-
-                    try:
-                        current_state.df = pd.read_csv(config.RESPONSES_CSV_PATH)
-                    except:
-                        current_state.df = pd.DataFrame(local_rows)
+                    storage.replace_responses(local_rows)
+                    _refresh_current_state_df(local_rows)
 
                 return added_count
         except Exception as e:
@@ -1256,17 +1136,7 @@ class SurveyHandler(BaseHTTPRequestHandler):
             return 0
 
     def get_all_responses(self, class_id=None):
-        file_path = config.RESPONSES_CSV_PATH
-        if not file_path.exists():
-            return []
-        rows = []
-        with open(file_path, mode="r", encoding="utf-8-sig") as f:
-            reader = csv.DictReader(f)
-            for r in reader:
-                if class_id and r.get("class_id") and r.get("class_id") != class_id:
-                    continue
-                rows.append(r)
-        return rows
+        return storage.load_responses(class_id=class_id)
 
     def get_survey_stats(self, class_id=None):
         responses = self.get_all_responses(class_id=class_id)
