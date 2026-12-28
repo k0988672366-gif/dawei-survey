@@ -917,6 +917,21 @@
           </div>
 
           <!-- 10. 線上單元課勾選清單 (個別勾選哪些想送、哪些不送) -->
+          <!-- 9-1. 課綱核心單元清單 & 第3題卡關痛點選項 (依本班課綱獨立編輯) -->
+          <div style="grid-column: span 2; background: #fffbeb; border: 1.5px solid #fcd34d; border-radius: 8px; padding: 16px;">
+            <label style="font-size: 0.92rem; font-weight: 700; color: #92400e; margin: 0 0 6px 0; display: block;">
+              ⚠️ 9-1. 第 3 題「本班學習卡關痛點選項」（每行一個選項，依本班課綱量身客製）
+            </label>
+            <p style="font-size: 0.8rem; color: #78350f; margin: 0 0 8px 0; line-height: 1.45;">
+              💡 此處設定會直接對應學員問卷「3. 整個學習過程中，您覺得哪部分最容易吃力或卡關？」的選項，各班獨立儲存、互不干擾。
+            </p>
+            <textarea id="editStruggleOptions" rows="5" class="chat-input" style="height: auto; font-family: monospace; width: 100%; background: #ffffff;" placeholder="每行輸入一個本班專屬痛點選項..."></textarea>
+            <label style="font-size: 0.88rem; font-weight: 600; color: #92400e; margin: 12px 0 6px 0; display: block;">
+              📋 9-2. 本班課綱核心單元清單（顯示於問卷頂部課綱晶片，每行一個單元）：
+            </label>
+            <textarea id="editSyllabusTopics" rows="4" class="chat-input" style="height: auto; font-family: monospace; width: 100%; background: #ffffff;" placeholder="每行輸入一個課綱核心單元..."></textarea>
+          </div>
+
           <div style="grid-column: span 2; background: #ffffff; border: 1px solid var(--card-border); border-radius: 8px; padding: 16px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 8px;">
               <label style="font-size: 0.92rem; font-weight: 600; color: var(--text); margin: 0;">
@@ -3679,6 +3694,14 @@
         document.getElementById('editPill1').value = data.pill_1 || '⏱ 只需 1 分鐘';
         document.getElementById('editPill2').value = data.pill_2 || '📋 課綱痛點健檢';
         document.getElementById('editPill3').value = data.pill_3 || '🛡 資料僅供教學';
+        const struggleOptInput = document.getElementById('editStruggleOptions');
+        if (struggleOptInput) {
+          struggleOptInput.value = (data.struggle_options || []).join('\n');
+        }
+        const syllabusTopicsInput = document.getElementById('editSyllabusTopics');
+        if (syllabusTopicsInput) {
+          syllabusTopicsInput.value = (data.syllabus_topics || []).join('\n');
+        }
         // 載入好禮課程勾選清單 (若有 reward_course_items 優先使用，否則使用 reward_courses 全預設勾選)
         if (data.reward_course_items && Array.isArray(data.reward_course_items)) {
           currentRewardItems = JSON.parse(JSON.stringify(data.reward_course_items));
@@ -3943,6 +3966,12 @@
             ? document.getElementById('editEnableGiftCheckbox').checked
             : true;
 
+          const struggleOptions = document.getElementById('editStruggleOptions')
+            ? document.getElementById('editStruggleOptions').value.split('\n').map(s => s.trim()).filter(Boolean)
+            : [];
+          const syllabusTopics = document.getElementById('editSyllabusTopics')
+            ? document.getElementById('editSyllabusTopics').value.split('\n').map(s => s.trim()).filter(Boolean)
+            : [];
           const followupTopics = document.getElementById('editFollowupTopics')
             ? document.getElementById('editFollowupTopics').value.split('\n').map(s => s.trim()).filter(Boolean)
             : [];
@@ -3972,6 +4001,8 @@
             pill_1: document.getElementById('editPill1').value,
             pill_2: document.getElementById('editPill2').value,
             pill_3: document.getElementById('editPill3').value,
+            struggle_options: struggleOptions,
+            syllabus_topics: syllabusTopics,
             enable_gift: enableGiftVal,
             enable_contact: enableContactVal,
             reward_courses: enabledCourses,
@@ -4004,6 +4035,8 @@
                 allClassesData[payload.class_id].enable_gift = payload.enable_gift;
                 allClassesData[payload.class_id].enable_contact = payload.enable_contact;
                 allClassesData[payload.class_id].course_name = payload.course_name;
+                allClassesData[payload.class_id].struggle_options = payload.struggle_options;
+                allClassesData[payload.class_id].syllabus_topics = payload.syllabus_topics;
                 allClassesData[payload.class_id].reward_courses = payload.reward_courses;
                 allClassesData[payload.class_id].reward_course_items = payload.reward_course_items;
                 allClassesData[payload.class_id].enable_followup_topics = payload.enable_followup_topics;
